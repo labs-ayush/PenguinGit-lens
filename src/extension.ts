@@ -8,6 +8,7 @@ import { BlameDecorator } from './blameDecorator';
 import { CommitHoverProvider } from './hoverProvider';
 import { CommitGraphWebviewProvider } from './graphWebviewProvider';
 import { FileHistoryProvider } from './fileHistoryProvider';
+import { resolveSocketPath } from './socketPath';
 
 let engineClient: EngineClient | null = null;
 let statusBarManager: StatusBarManager | null = null;
@@ -27,10 +28,11 @@ function hasGitRepository(): boolean {
 
 export async function activate(context: vscode.ExtensionContext) {
   const config = vscode.workspace.getConfiguration('penguingit');
-  const socketPath = config.get<string>('socketPath', '/tmp/penguingit-mcp.sock');
+  const socketPath = resolveSocketPath(config.get<string>('socketPath'));
   const tcpPort = config.get<number>('tcpPort', 34284);
   const useTcp = config.get<boolean>('useTcp', process.platform === 'win32');
 
+  console.log(`[PenguinGit] Engine socket path: ${socketPath}`);
   engineClient = new EngineClient({ socketPath, tcpPort, useTcp });
   statusBarManager = new StatusBarManager(engineClient);
   blameDecorator = new BlameDecorator(engineClient);
@@ -47,7 +49,7 @@ export async function activate(context: vscode.ExtensionContext) {
         e.affectsConfiguration('penguingit.useTcp')
       ) {
         const updatedConfig = vscode.workspace.getConfiguration('penguingit');
-        const newSocketPath = updatedConfig.get<string>('socketPath', '/tmp/penguingit-mcp.sock');
+        const newSocketPath = resolveSocketPath(updatedConfig.get<string>('socketPath'));
         const newTcpPort = updatedConfig.get<number>('tcpPort', 34284);
         const newUseTcp = updatedConfig.get<boolean>('useTcp', process.platform === 'win32');
 

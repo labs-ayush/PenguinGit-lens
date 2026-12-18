@@ -139,8 +139,8 @@
         },
         "penguingit.socketPath": {
           "type": "string",
-          "default": "/tmp/penguingit-mcp.sock",
-          "description": "Path to local PenguinGit Engine Unix domain socket"
+          "default": "",
+          "description": "Override the PenguinGit Engine Unix socket path. Leave empty to use the desktop app's default ($XDG_RUNTIME_DIR/penguingit/penguingit-mcp.sock)."
         },
         "penguingit.tcpPort": {
           "type": "number",

@@ -1,3 +1,4 @@
+import { defaultSocketPath } from './socketPath';
 import * as net from 'net';
 import { EventEmitter } from 'events';
 
@@ -54,7 +55,7 @@ export class EngineClient extends EventEmitter {
     // Prevent unhandled EventEmitter 'error' and 'permissionDenied' crash if caller hasn't attached listener
     this.on('error', () => {});
     this.on('permissionDenied', () => {});
-    const rawSocketPath = options.socketPath || '/tmp/penguingit-mcp.sock';
+    const rawSocketPath = options.socketPath || defaultSocketPath();
     this.options = {
       socketPath: typeof rawSocketPath === 'string' ? rawSocketPath.trim() : rawSocketPath,
       tcpPort: options.tcpPort || 34284,
@@ -212,7 +213,7 @@ export class EngineClient extends EventEmitter {
 
       const initialOpts: net.NetConnectOpts = this.options.useTcp
         ? { host: '127.0.0.1', port: this.options.tcpPort ?? 34284 }
-        : { path: this.options.socketPath ?? '/tmp/penguingit-mcp.sock' };
+        : { path: this.options.socketPath ?? defaultSocketPath() };
 
       tryConnect(initialOpts, false);
     });

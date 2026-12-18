@@ -2,29 +2,38 @@
   "name": "penguingit-lens",
   "displayName": "PenguinGit Lens",
   "description": "Inline blame, commit graph, file history, and hover cards powered by PenguinGit Engine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "penguingit",
   "icon": "resources/icon.png",
   "keywords": [
     "git",
     "blame",
-    "history",
-    "graph",
-    "penguingit",
-    "mcp",
-    "vscode-extension"
+    "git blame",
+    "inline blame",
+    "git history",
+    "file history",
+    "commit graph",
+    "git graph",
+    "annotations",
+    "scm",
+    "penguingit"
   ],
   "author": "Ayush Singh <pratyushextra123456@gmail.com>",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Ayush442842q/PenguinGit-lens"
+    "url": "https://github.com/labs-ayush/PenguinGit-lens.git"
   },
+  "bugs": {
+    "url": "https://github.com/labs-ayush/PenguinGit-lens/issues"
+  },
+  "homepage": "https://github.com/labs-ayush/PenguinGit-lens#readme",
   "engines": {
     "vscode": "^1.136.0"
   },
   "categories": [
-    "Git"
+    "SCM Providers",
+    "Visualization"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -36,7 +45,7 @@
     "watch": "tsc -watch -p ./",
     "build": "tsc -p ./",
     "test": "tsc -p ./",
-    "package": "vsce package"
+    "package": "vsce package --no-dependencies"
   },
   "contributes": {
     "commands": [
@@ -157,7 +166,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "@types/vscode": "^1.146.0",
+    "@types/vscode": "~1.136.0",
     "@vscode/vsce": "^4.0.0",
     "typescript": "^7.0.2"
   }

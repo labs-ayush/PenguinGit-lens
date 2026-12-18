@@ -13,6 +13,11 @@ jobs:
     name: Publish to VS Code Marketplace & Open VSX
     runs-on: ubuntu-latest
 
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      VSIX_FILE: penguingit-lens.vsix
+
     steps:
       - uses: actions/checkout@v7
 
@@ -32,19 +37,33 @@ jobs:
         run: pnpm vscode:prepublish
 
       - name: Build VSIX Package
-        run: pnpm package
+        run: pnpm package --out "$VSIX_FILE"
+
+      - name: Warn if VS Code Marketplace token is missing
+        if: env.VSCE_PAT == ''
+        run: echo "::warning title=VSCE_PAT missing::Secret VSCE_PAT is not set; skipping VS Code Marketplace publish."
 
       - name: Publish to VS Code Marketplace
-        uses: Hakataashi/Publish-Extension-Action@v1
         if: env.VSCE_PAT != ''
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        uses: HaaLeo/publish-vscode-extension@v2
+        with:
+          pat: ${{ env.VSCE_PAT }}
+          registryUrl: https://marketplace.visualstudio.com
+          extensionFile: ${{ env.VSIX_FILE }}
+          dependencies: false
+
+      - name: Warn if Open VSX token is missing
+        if: env.OVSX_PAT == ''
+        run: echo "::warning title=OVSX_PAT missing::Secret OVSX_PAT is not set; skipping Open VSX publish."
 
       - name: Publish to Open VSX Registry
-        uses: HaxeCheckstyle/publish-open-vsx@v1
         if: env.OVSX_PAT != ''
+        uses: HaaLeo/publish-vscode-extension@v2
         with:
-          ovsx_token: ${{ secrets.OVSX_PAT }}
+          pat: ${{ env.OVSX_PAT }}
+          registryUrl: https://open-vsx.org
+          extensionFile: ${{ env.VSIX_FILE }}
+          dependencies: false
 
       - name: Attach VSIX to GitHub Release
         uses: softprops/action-gh-release@v3

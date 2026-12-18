@@ -4,7 +4,15 @@ All notable changes to **PenguinGit Lens** are documented in this file. Format f
 
 ## [Unreleased]
 
-- Automated VS Code Marketplace deployment pipeline.
+## [v0.1.1] - 2026-12-11
+
+### Fixed
+- **Publish workflow**: Replaced the nonexistent publish actions with `HaaLeo/publish-vscode-extension@v2` for both the VS Code Marketplace and Open VSX. `VSCE_PAT` and `OVSX_PAT` are read at the job level, and the workflow now emits a warning when a token is missing instead of silently skipping the publish.
+- **`@types/vscode` version**: Pinned to `~1.136.0` to match `engines.vscode`, so `vsce package` no longer rejects the build. Dependabot no longer bumps `@types/vscode` on its own.
+
+### Changed
+- Marketplace metadata: categories are now `SCM Providers` and `Visualization`, search keywords were improved, and the `repository`, `bugs` and `homepage` links point to `labs-ayush/PenguinGit-lens`.
+- VSIX packaging uses `vsce package --no-dependencies`, which works with pnpm's `node_modules` layout.
 
 ## [v0.1.0] - 2026-08-16
 

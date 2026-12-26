@@ -2,7 +2,7 @@
   "name": "penguingit-lens",
   "displayName": "PenguinGit Lens",
   "description": "Inline blame, commit graph, file history, and hover cards powered by PenguinGit Engine",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "penguingit",
   "icon": "resources/icon.png",
   "keywords": [
@@ -44,7 +44,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "build": "tsc -p ./",
-    "test": "tsc -p ./",
+    "test": "tsc -p ./ && node --test test/run.test.js",
     "package": "vsce package --no-dependencies"
   },
   "contributes": {
@@ -83,6 +83,11 @@
         "command": "penguingit.toggleInlineBlame",
         "title": "PenguinGit: Toggle Inline Blame",
         "icon": "$(git-commit)"
+      },
+      {
+        "command": "penguingit.toggleCodeLens",
+        "title": "PenguinGit: Toggle Git CodeLens",
+        "icon": "$(eye)"
       }
     ],
     "keybindings": [
@@ -90,6 +95,11 @@
         "command": "penguingit.toggleInlineBlame",
         "key": "alt+b",
         "mac": "alt+b"
+      },
+      {
+        "command": "penguingit.toggleCodeLens",
+        "key": "shift+alt+b",
+        "mac": "shift+alt+b"
       }
     ],
     "viewsContainers": {
@@ -135,6 +145,16 @@
           "type": "boolean",
           "default": true,
           "description": "Enable inline current-line blame ghost text"
+        },
+        "penguingit.enableCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show GitLens-style file-level CodeLens (latest author and contributor count)"
+        },
+        "penguingit.enableLocalGitFallback": {
+          "type": "boolean",
+          "default": true,
+          "description": "Fall back to local git CLI commands when PenguinGit Engine daemon is offline"
         },
         "penguingit.inlineBlameColor": {
           "type": "string",

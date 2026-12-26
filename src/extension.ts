@@ -8,12 +8,16 @@ import { BlameDecorator } from './blameDecorator';
 import { CommitHoverProvider } from './hoverProvider';
 import { CommitGraphWebviewProvider } from './graphWebviewProvider';
 import { FileHistoryProvider } from './fileHistoryProvider';
+import { GitCodeLensProvider } from './codeLensProvider';
+import { BlameService } from './blameService';
 import { resolveSocketPath } from './socketPath';
 
 let engineClient: EngineClient | null = null;
 let statusBarManager: StatusBarManager | null = null;
+let blameService: BlameService | null = null;
 let blameDecorator: BlameDecorator | null = null;
 let fileHistoryProvider: FileHistoryProvider | null = null;
+let codeLensProvider: GitCodeLensProvider | null = null;
 
 function hasGitRepository(): boolean {
   const folders = vscode.workspace.workspaceFolders;
@@ -34,11 +38,12 @@ export async function activate(context: vscode.ExtensionContext) {
 
   console.log(`[PenguinGit] Engine socket path: ${socketPath}`);
   engineClient = new EngineClient({ socketPath, tcpPort, useTcp });
+  blameService = new BlameService(engineClient);
   statusBarManager = new StatusBarManager(engineClient);
-  blameDecorator = new BlameDecorator(engineClient);
+  blameDecorator = new BlameDecorator(engineClient, blameService);
   fileHistoryProvider = new FileHistoryProvider(engineClient);
 
-  context.subscriptions.push(statusBarManager, blameDecorator, fileHistoryProvider);
+  context.subscriptions.push(blameService, statusBarManager, blameDecorator, fileHistoryProvider);
 
   // Reconnect EngineClient on configuration change
   context.subscriptions.push(
@@ -67,7 +72,14 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Register Hover Provider
   context.subscriptions.push(
-    vscode.languages.registerHoverProvider('*', new CommitHoverProvider(engineClient))
+    vscode.languages.registerHoverProvider('*', new CommitHoverProvider(engineClient, blameService))
+  );
+
+  // Register Git CodeLens Provider
+  codeLensProvider = new GitCodeLensProvider(engineClient, blameService);
+  context.subscriptions.push(
+    codeLensProvider,
+    vscode.languages.registerCodeLensProvider({ scheme: 'file' }, codeLensProvider)
   );
 
   // Register Commit Graph Webview Provider
@@ -224,6 +236,16 @@ export async function activate(context: vscode.ExtensionContext) {
       if (blameDecorator) {
         blameDecorator.updateBlame();
       }
+    }),
+
+    vscode.commands.registerCommand('penguingit.toggleCodeLens', async () => {
+      const config = vscode.workspace.getConfiguration('penguingit');
+      const current = config.get<boolean>('enableCodeLens', true);
+      await config.update('enableCodeLens', !current, vscode.ConfigurationTarget.Global);
+      vscode.window.showInformationMessage(
+        `PenguinGit Git CodeLens ${!current ? 'enabled' : 'disabled'}.`
+      );
+      codeLensProvider?.refresh();
     })
   );
 
@@ -242,7 +264,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     if (!connected) {
       const choice = await vscode.window.showWarningMessage(
-        "PenguinGit Engine isn't running. Start the engine for inline blame and graph views.",
+        "PenguinGit Engine isn't running. Local Git fallback is active; start the engine for daemon-accelerated views.",
         'Start Engine',
         'Learn More'
       );
@@ -261,6 +283,14 @@ export function deactivate() {
   if (blameDecorator) {
     blameDecorator.dispose();
     blameDecorator = null;
+  }
+  if (codeLensProvider) {
+    codeLensProvider.dispose();
+    codeLensProvider = null;
+  }
+  if (blameService) {
+    blameService.dispose();
+    blameService = null;
   }
   if (fileHistoryProvider) {
     fileHistoryProvider = null;

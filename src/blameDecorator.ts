@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { EngineClient } from './engineClient';
-import { BlameLine, formatRelativeTime } from './utils';
+import { getLocalBlame } from './localGitFallback';
+import { BlameLine, findGitRepoPath, formatRelativeTime } from './utils';
 export { BlameLine };
 
 export class BlameDecorator implements vscode.Disposable {
@@ -191,16 +192,25 @@ export class BlameDecorator implements vscode.Disposable {
       return cached.lines;
     }
 
-    const result = await this.engineClient.callTool('git_blame', {
-      repo_path: repoPath,
-      file_path: relativePath,
-    });
+    const config = vscode.workspace.getConfiguration('penguingit');
+    let lines: BlameLine[] = [];
 
-    if (Array.isArray(result)) {
-      this.blameCache.set(cacheKey, { lines: result, mtime: Date.now() });
-      return result;
+    if (this.engineClient.checkConnection()) {
+      const result = await this.engineClient.callTool('git_blame', {
+        repo_path: repoPath,
+        file_path: relativePath,
+      });
+      if (Array.isArray(result)) {
+        lines = result;
+      }
+    } else if (config.get<boolean>('enableLocalGitFallback', true)) {
+      lines = await getLocalBlame(repoPath, relativePath);
     }
-    return [];
+
+    if (lines.length > 0) {
+      this.blameCache.set(cacheKey, { lines, mtime: Date.now() });
+    }
+    return lines;
   }
 
   // #34: Check if document is binary
@@ -219,15 +229,7 @@ export class BlameDecorator implements vscode.Disposable {
   }
 
   private findRepoPath(filePath: string): string | null {
-    const workspaceFolders = vscode.workspace.workspaceFolders;
-    if (!workspaceFolders) return path.dirname(filePath);
-
-    for (const folder of workspaceFolders) {
-      if (filePath.startsWith(folder.uri.fsPath)) {
-        return folder.uri.fsPath;
-      }
-    }
-    return path.dirname(filePath);
+    return findGitRepoPath(filePath);
   }
 
   private clearDecorations(editor?: vscode.TextEditor): void {

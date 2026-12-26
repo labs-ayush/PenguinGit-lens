@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { EngineClient } from './engineClient';
+import { getLocalLog } from './localGitFallback';
+import { formatRelativeTime } from './utils';
 
 export interface CommitItem {
   hash: string;
@@ -76,17 +78,32 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
     const repoPath = folders[0].uri.fsPath;
 
     try {
-      const commits: CommitItem[] = await this.engineClient.callTool('git_log', {
-        repo_path: repoPath,
-        limit: 50,
-      });
+      const config = vscode.workspace.getConfiguration('penguingit');
+      let commits: CommitItem[] = [];
+      let sourceLabel = 'Engine';
+
+      if (this.engineClient.checkConnection()) {
+        const result: CommitItem[] = await this.engineClient.callTool('git_log', {
+          repo_path: repoPath,
+          limit: 50,
+        });
+        if (Array.isArray(result)) {
+          commits = result;
+        }
+      } else if (config.get<boolean>('enableLocalGitFallback', true)) {
+        commits = await getLocalLog(repoPath, 50);
+        sourceLabel = 'Local Git';
+      } else {
+        this.view.webview.html = this.renderEmptyState('PenguinGit Engine is offline and local Git fallback is disabled.');
+        return;
+      }
 
       if (!Array.isArray(commits) || commits.length === 0) {
         this.view.webview.html = this.renderEmptyState('No commit history found in workspace repo.');
         return;
       }
 
-      this.view.webview.html = this.renderGraphHtml(commits);
+      this.view.webview.html = this.renderGraphHtml(commits, sourceLabel);
     } catch (err: any) {
       this.view.webview.html = this.renderEmptyState(`Failed to load commit graph: ${err.message}`);
     }
@@ -193,7 +210,7 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
     return result;
   }
 
-  private renderGraphHtml(commits: CommitItem[]): string {
+  private renderGraphHtml(commits: CommitItem[], sourceLabel: string = 'Engine'): string {
     const topology = this.calculateTopology(commits);
     let maxLanes = 1;
     for (const item of topology) {
@@ -222,7 +239,7 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
           })
           .join(' ');
 
-        const relativeDate = c.timestamp ? this.formatRelativeTime(c.timestamp) : '';
+        const relativeDate = c.timestamp ? formatRelativeTime(c.timestamp) : '';
         const isoDate = c.timestamp ? new Date(c.timestamp * 1000).toISOString() : '';
 
         // Generate SVG elements for DAG lane indicators
@@ -276,7 +293,11 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
         const svgMarkup = `<div class="lane-container" style="width:${svgWidth}px;"><svg class="lane-svg" width="${svgWidth}" height="32">${svgLines.join('')}</svg></div>`;
         const ariaLabel = `Commit ${shortHash}: ${this.escapeHtml(c.subject)} by ${this.escapeHtml(c.authorName)}`;
 
-        return `<div class="commit-row ${isHead ? 'is-head' : ''}" tabindex="0" role="listitem" aria-label="${ariaLabel}" data-hash="${c.hash}">
+        const searchText = this.escapeHtml(
+          `${shortHash} ${c.hash || ''} ${c.authorName || ''} ${(c.refs || []).join(' ')} ${c.subject || ''}`.toLowerCase()
+        );
+
+        return `<div class="commit-row ${isHead ? 'is-head' : ''}" tabindex="0" role="listitem" aria-label="${ariaLabel}" data-hash="${c.hash}" data-search="${searchText}">
           ${svgMarkup}
           <div class="commit-body">
             <div class="commit-header">
@@ -303,7 +324,24 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 8px; margin: 0; background: var(--vscode-editor-background); }
-    .toolbar { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--vscode-widget-border); font-size: 11px; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--vscode-widget-border); font-size: 11px; }
+    .toolbar-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .source-badge { font-size: 9px; padding: 1px 5px; border-radius: 3px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); opacity: 0.9; }
+    .filter-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--vscode-widget-border); }
+    .filter-input {
+      flex: 1;
+      background: var(--vscode-input-background);
+      color: var(--vscode-input-foreground);
+      border: 1px solid var(--vscode-input-border, var(--vscode-widget-border));
+      border-radius: 3px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-family: var(--vscode-font-family);
+      outline: none;
+    }
+    .filter-input:focus { border-color: var(--vscode-focusBorder); }
+    .filter-count { font-size: 10px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+    .commit-row.hidden { display: none; }
     .toolbar button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; padding: 3px 8px; border-radius: 3px; cursor: pointer; display: flex; align-items: center; }
     .toolbar button:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground)); }
     .spinner {
@@ -367,8 +405,15 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
   <div class="toolbar">
-    <span><strong>🐧 PenguinGit Commit Graph</strong> (${commits.length} commits)</span>
+    <div class="toolbar-left">
+      <strong>🐧 Commit Graph</strong>
+      <span class="source-badge">${this.escapeHtml(sourceLabel)}</span>
+    </div>
     <button id="refresh-btn" onclick="onRefreshClick()">🔄 Refresh</button>
+  </div>
+  <div class="filter-bar">
+    <input id="filter-input" class="filter-input" type="search" placeholder="Filter by message, author, hash, or branch..." aria-label="Filter commits" />
+    <span id="filter-count" class="filter-count">${commits.length} commits</span>
   </div>
   <div class="graph-list" role="list">
     ${rows}
@@ -421,7 +466,29 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
 
     document.addEventListener('click', hideContextMenu);
 
-    document.querySelectorAll('.commit-row').forEach(row => {
+    const filterInput = document.getElementById('filter-input');
+    const filterCount = document.getElementById('filter-count');
+    const allRows = Array.from(document.querySelectorAll('.commit-row'));
+
+    if (filterInput) {
+      filterInput.addEventListener('input', () => {
+        const query = filterInput.value.trim().toLowerCase();
+        let visible = 0;
+        for (const row of allRows) {
+          const haystack = row.getAttribute('data-search') || '';
+          const match = !query || haystack.includes(query);
+          row.classList.toggle('hidden', !match);
+          if (match) visible++;
+        }
+        if (filterCount) {
+          filterCount.textContent = query
+            ? visible + ' / ' + allRows.length
+            : allRows.length + ' commits';
+        }
+      });
+    }
+
+    allRows.forEach(row => {
       row.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -445,24 +512,6 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
   </script>
 </body>
 </html>`;
-  }
-
-  private formatRelativeTime(timestampSec: number): string {
-    if (!timestampSec) return '';
-    const now = Math.floor(Date.now() / 1000);
-    const diff = Math.max(0, now - timestampSec);
-    if (diff < 30) return 'just now';
-    if (diff < 60) return `${diff} seconds ago`;
-    const minutes = Math.floor(diff / 60);
-    if (minutes < 60) return `${minutes} minute${minutes > 1 ? 's' : ''} ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours} hour${hours > 1 ? 's' : ''} ago`;
-    const days = Math.floor(hours / 24);
-    if (days < 30) return `${days} day${days > 1 ? 's' : ''} ago`;
-    const months = Math.floor(days / 30);
-    if (months < 12) return `${months} month${months > 1 ? 's' : ''} ago`;
-    const years = Math.floor(months / 12);
-    return `${years} year${years > 1 ? 's' : ''} ago`;
   }
 
   private escapeHtml(str: string): string {

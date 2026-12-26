@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { EngineClient } from './engineClient';
-import { BlameLine, formatRelativeTime, escapeMarkdown } from './utils';
+import { getLocalBlame } from './localGitFallback';
+import { BlameLine, findGitRepoPath, formatRelativeTime, escapeMarkdown } from './utils';
 
 export class CommitHoverProvider implements vscode.HoverProvider {
   private engineClient: EngineClient;
@@ -91,10 +92,16 @@ export class CommitHoverProvider implements vscode.HoverProvider {
       // Sanitize special Markdown characters in commit summary (#69)
       const sanitizedSummary = escapeMarkdown(matching.summary || '');
 
-      // Create encoded URIs for command links (#62, #65)
+      // Create encoded URIs for command links (#62, #65) using VS Code's git: scheme
       const encodedDocUri = encodeURIComponent(JSON.stringify([document.uri]));
-      const leftUri = document.uri.with({ query: `ref=${matching.hash}~1` });
-      const rightUri = document.uri.with({ query: `ref=${matching.hash}` });
+      const leftUri = document.uri.with({
+        scheme: 'git',
+        query: JSON.stringify({ path: filePath, ref: `${matching.hash}~1` }),
+      });
+      const rightUri = document.uri.with({
+        scheme: 'git',
+        query: JSON.stringify({ path: filePath, ref: matching.hash }),
+      });
       const diffTitle = `${path.basename(filePath)} (${shortHash})`;
       const encodedDiffArgs = encodeURIComponent(JSON.stringify([leftUri, rightUri, diffTitle]));
 
@@ -127,32 +134,37 @@ export class CommitHoverProvider implements vscode.HoverProvider {
   }
 
   private async getBlameData(repoPath: string, relativePath: string): Promise<BlameLine[]> {
-    const cacheKey = `${repoPath}:${relativePath}`;
+    const cacheKey = process.platform === 'win32'
+      ? `${repoPath}:${relativePath}`.toLowerCase()
+      : `${repoPath}:${relativePath}`;
     const cached = this.blameCache.get(cacheKey);
 
     if (cached && Date.now() - cached.mtime < this.CACHE_TTL_MS) {
       return cached.lines;
     }
 
-    const result: BlameLine[] = await this.engineClient.callTool('git_blame', {
-      repo_path: repoPath,
-      file_path: relativePath,
-    });
+    const config = vscode.workspace.getConfiguration('penguingit');
+    let lines: BlameLine[] = [];
 
-    if (Array.isArray(result)) {
-      this.blameCache.set(cacheKey, { lines: result, mtime: Date.now() });
-      return result;
+    if (this.engineClient.checkConnection()) {
+      const result: BlameLine[] = await this.engineClient.callTool('git_blame', {
+        repo_path: repoPath,
+        file_path: relativePath,
+      });
+      if (Array.isArray(result)) {
+        lines = result;
+      }
+    } else if (config.get<boolean>('enableLocalGitFallback', true)) {
+      lines = await getLocalBlame(repoPath, relativePath);
     }
-    return [];
+
+    if (lines.length > 0) {
+      this.blameCache.set(cacheKey, { lines, mtime: Date.now() });
+    }
+    return lines;
   }
 
   private findRepoPath(filePath: string): string | null {
-    const folders = vscode.workspace.workspaceFolders;
-    if (!folders) return path.dirname(filePath);
-
-    for (const f of folders) {
-      if (filePath.startsWith(f.uri.fsPath)) return f.uri.fsPath;
-    }
-    return path.dirname(filePath);
+    return findGitRepoPath(filePath);
   }
 }

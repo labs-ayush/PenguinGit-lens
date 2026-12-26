@@ -1,20 +1,19 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { EngineClient } from './engineClient';
-import { getLocalBlame } from './localGitFallback';
+import { BlameService } from './blameService';
 import { BlameLine, findGitRepoPath, formatRelativeTime } from './utils';
 export { BlameLine };
 
 export class BlameDecorator implements vscode.Disposable {
-  private engineClient: EngineClient;
+  private readonly blameService: BlameService;
   private decorationType: vscode.TextEditorDecorationType;
-  private blameCache: Map<string, { lines: BlameLine[]; mtime: number }> = new Map();
   private disposables: vscode.Disposable[] = [];
   private currentEditor: vscode.TextEditor | undefined;
   private selectionDebounceTimer: NodeJS.Timeout | undefined;
 
-  constructor(engineClient: EngineClient) {
-    this.engineClient = engineClient;
+  constructor(engineClient: EngineClient, blameService?: BlameService) {
+    this.blameService = blameService ?? new BlameService(engineClient);
 
     this.decorationType = vscode.window.createTextEditorDecorationType({
       after: {
@@ -65,8 +64,7 @@ export class BlameDecorator implements vscode.Disposable {
       })
     );
 
-    this.engineClient.on('repo-changed', () => {
-      this.blameCache.clear();
+    engineClient.on('repo-changed', () => {
       this.updateBlame();
     });
 
@@ -115,7 +113,7 @@ export class BlameDecorator implements vscode.Disposable {
     const documentVersion = editor.document.version;
 
     try {
-      const blameLines = await this.getBlameData(repoPath, relativeFilePath);
+      const blameLines = await this.blameService.getBlame(repoPath, relativeFilePath);
 
       // #39: Verify document version and active editor match before applying decorations
       if (vscode.window.activeTextEditor !== editor || editor.document.version !== documentVersion) {
@@ -176,41 +174,6 @@ export class BlameDecorator implements vscode.Disposable {
     } catch (err) {
       this.clearDecorations(editor);
     }
-  }
-
-  // #37: Make cacheKey case-insensitive on Windows
-  private getCacheKey(repoPath: string, relativePath: string): string {
-    const key = `${repoPath}:${relativePath}`;
-    return process.platform === 'win32' ? key.toLowerCase() : key;
-  }
-
-  private async getBlameData(repoPath: string, relativePath: string): Promise<BlameLine[]> {
-    const cacheKey = this.getCacheKey(repoPath, relativePath);
-    const cached = this.blameCache.get(cacheKey);
-
-    if (cached && Date.now() - cached.mtime < 10000) {
-      return cached.lines;
-    }
-
-    const config = vscode.workspace.getConfiguration('penguingit');
-    let lines: BlameLine[] = [];
-
-    if (this.engineClient.checkConnection()) {
-      const result = await this.engineClient.callTool('git_blame', {
-        repo_path: repoPath,
-        file_path: relativePath,
-      });
-      if (Array.isArray(result)) {
-        lines = result;
-      }
-    } else if (config.get<boolean>('enableLocalGitFallback', true)) {
-      lines = await getLocalBlame(repoPath, relativePath);
-    }
-
-    if (lines.length > 0) {
-      this.blameCache.set(cacheKey, { lines, mtime: Date.now() });
-    }
-    return lines;
   }
 
   // #34: Check if document is binary

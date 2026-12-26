@@ -44,7 +44,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "build": "tsc -p ./",
-    "test": "tsc -p ./",
+    "test": "tsc -p ./ && node --test test/run.test.js",
     "package": "vsce package --no-dependencies"
   },
   "contributes": {

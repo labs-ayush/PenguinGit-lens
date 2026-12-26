@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { EngineClient } from './engineClient';
-import { getLocalBlame } from './localGitFallback';
-import { BlameLine, findGitRepoPath, formatRelativeTime } from './utils';
+import { BlameService } from './blameService';
+import { findGitRepoPath, formatRelativeTime } from './utils';
 
 /**
  * Provides GitLens-style file-level CodeLens annotations at the top of editors:
@@ -13,23 +13,17 @@ export class GitCodeLensProvider implements vscode.CodeLensProvider, vscode.Disp
   private _onDidChangeCodeLenses = new vscode.EventEmitter<void>();
   public readonly onDidChangeCodeLenses = this._onDidChangeCodeLenses.event;
 
-  private engineClient: EngineClient;
-  private cache = new Map<string, { lines: BlameLine[]; mtime: number }>();
-  private readonly CACHE_TTL_MS = 10000;
-  private disposables: vscode.Disposable[] = [];
+  private readonly blameService: BlameService;
+  private readonly disposables: vscode.Disposable[] = [];
 
-  constructor(engineClient: EngineClient) {
-    this.engineClient = engineClient;
+  constructor(engineClient: EngineClient, blameService?: BlameService) {
+    this.blameService = blameService ?? new BlameService(engineClient);
 
-    this.engineClient.on('repo-changed', () => {
-      this.cache.clear();
-      this._onDidChangeCodeLenses.fire();
-    });
+    engineClient.on('repo-changed', this.onRepoChanged);
 
     this.disposables.push(
       this._onDidChangeCodeLenses,
       vscode.workspace.onDidSaveTextDocument(() => {
-        this.cache.clear();
         this._onDidChangeCodeLenses.fire();
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
@@ -37,15 +31,18 @@ export class GitCodeLensProvider implements vscode.CodeLensProvider, vscode.Disp
           e.affectsConfiguration('penguingit.enableCodeLens') ||
           e.affectsConfiguration('penguingit.enableLocalGitFallback')
         ) {
-          this.cache.clear();
           this._onDidChangeCodeLenses.fire();
         }
       })
     );
   }
 
+  private readonly onRepoChanged = (): void => {
+    this._onDidChangeCodeLenses.fire();
+  };
+
   public refresh(): void {
-    this.cache.clear();
+    this.blameService.clear();
     this._onDidChangeCodeLenses.fire();
   }
 
@@ -69,7 +66,7 @@ export class GitCodeLensProvider implements vscode.CodeLensProvider, vscode.Disp
     const relativePath = path.relative(repoPath, filePath);
 
     try {
-      const blameLines = await this.getBlameData(repoPath, relativePath, config);
+      const blameLines = await this.blameService.getBlame(repoPath, relativePath);
       if (blameLines.length === 0) return [];
 
       const committed = blameLines.filter((l) => !l.hash.split('').every((c) => c === '0'));
@@ -118,42 +115,10 @@ export class GitCodeLensProvider implements vscode.CodeLensProvider, vscode.Disp
     }
   }
 
-  private async getBlameData(
-    repoPath: string,
-    relativePath: string,
-    config: vscode.WorkspaceConfiguration
-  ): Promise<BlameLine[]> {
-    const key = process.platform === 'win32'
-      ? `${repoPath}:${relativePath}`.toLowerCase()
-      : `${repoPath}:${relativePath}`;
-    const cached = this.cache.get(key);
-    if (cached && Date.now() - cached.mtime < this.CACHE_TTL_MS) {
-      return cached.lines;
-    }
-
-    let lines: BlameLine[] = [];
-    if (this.engineClient.checkConnection()) {
-      const result = await this.engineClient.callTool('git_blame', {
-        repo_path: repoPath,
-        file_path: relativePath,
-      });
-      if (Array.isArray(result)) {
-        lines = result;
-      }
-    } else if (config.get<boolean>('enableLocalGitFallback', true)) {
-      lines = await getLocalBlame(repoPath, relativePath);
-    }
-
-    if (lines.length > 0) {
-      this.cache.set(key, { lines, mtime: Date.now() });
-    }
-    return lines;
-  }
-
   public dispose(): void {
     for (const d of this.disposables) {
       d.dispose();
     }
-    this.disposables = [];
+    this.disposables.length = 0;
   }
 }

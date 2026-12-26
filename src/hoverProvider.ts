@@ -1,20 +1,14 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { EngineClient } from './engineClient';
-import { getLocalBlame } from './localGitFallback';
-import { BlameLine, findGitRepoPath, formatRelativeTime, escapeMarkdown } from './utils';
+import { BlameService } from './blameService';
+import { findGitRepoPath, formatRelativeTime, escapeMarkdown } from './utils';
 
 export class CommitHoverProvider implements vscode.HoverProvider {
-  private engineClient: EngineClient;
-  private blameCache: Map<string, { lines: BlameLine[]; mtime: number }> = new Map();
-  private readonly CACHE_TTL_MS = 10000; // 10s TTL
+  private readonly blameService: BlameService;
 
-  constructor(engineClient: EngineClient) {
-    this.engineClient = engineClient;
-
-    this.engineClient.on('repo-changed', () => {
-      this.blameCache.clear();
-    });
+  constructor(engineClient: EngineClient, blameService?: BlameService) {
+    this.blameService = blameService ?? new BlameService(engineClient);
   }
 
   public async provideHover(
@@ -39,7 +33,7 @@ export class CommitHoverProvider implements vscode.HoverProvider {
     const lineNumber = clampedLine + 1; // 1-indexed
 
     try {
-      const blameLines = await this.getBlameData(repoPath, relativePath);
+      const blameLines = await this.blameService.getBlame(repoPath, relativePath);
       if (!Array.isArray(blameLines)) return null;
 
       const matching = blameLines.find((b) => b.lineNumber === lineNumber);
@@ -131,37 +125,6 @@ export class CommitHoverProvider implements vscode.HoverProvider {
     } catch {
       return null;
     }
-  }
-
-  private async getBlameData(repoPath: string, relativePath: string): Promise<BlameLine[]> {
-    const cacheKey = process.platform === 'win32'
-      ? `${repoPath}:${relativePath}`.toLowerCase()
-      : `${repoPath}:${relativePath}`;
-    const cached = this.blameCache.get(cacheKey);
-
-    if (cached && Date.now() - cached.mtime < this.CACHE_TTL_MS) {
-      return cached.lines;
-    }
-
-    const config = vscode.workspace.getConfiguration('penguingit');
-    let lines: BlameLine[] = [];
-
-    if (this.engineClient.checkConnection()) {
-      const result: BlameLine[] = await this.engineClient.callTool('git_blame', {
-        repo_path: repoPath,
-        file_path: relativePath,
-      });
-      if (Array.isArray(result)) {
-        lines = result;
-      }
-    } else if (config.get<boolean>('enableLocalGitFallback', true)) {
-      lines = await getLocalBlame(repoPath, relativePath);
-    }
-
-    if (lines.length > 0) {
-      this.blameCache.set(cacheKey, { lines, mtime: Date.now() });
-    }
-    return lines;
   }
 
   private findRepoPath(filePath: string): string | null {

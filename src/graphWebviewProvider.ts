@@ -25,6 +25,8 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'penguingit-lens.commitGraph';
   private view?: vscode.WebviewView;
   private engineClient: EngineClient;
+  private limit = 50;
+  private readonly pageSize = 50;
 
   constructor(engineClient: EngineClient) {
     this.engineClient = engineClient;
@@ -46,12 +48,15 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
     };
 
     webviewView.webview.onDidReceiveMessage(async (message) => {
-      const allowedCommands = ['refresh', 'openDesktop', 'copyHash'];
+      const allowedCommands = ['refresh', 'loadMore', 'openDesktop', 'copyHash'];
       if (!message || typeof message.command !== 'string' || !allowedCommands.includes(message.command)) {
         return;
       }
 
       if (message.command === 'refresh') {
+        await this.refresh();
+      } else if (message.command === 'loadMore') {
+        this.limit = Math.min(this.limit + this.pageSize, 500);
         await this.refresh();
       } else if (message.command === 'openDesktop') {
         vscode.commands.executeCommand('penguingit.openDesktop', message.hash);
@@ -85,13 +90,13 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
       if (this.engineClient.checkConnection()) {
         const result: CommitItem[] = await this.engineClient.callTool('git_log', {
           repo_path: repoPath,
-          limit: 50,
+          limit: this.limit,
         });
         if (Array.isArray(result)) {
           commits = result;
         }
       } else if (config.get<boolean>('enableLocalGitFallback', true)) {
-        commits = await getLocalLog(repoPath, 50);
+        commits = await getLocalLog(repoPath, this.limit);
         sourceLabel = 'Local Git';
       } else {
         this.view.webview.html = this.renderEmptyState('PenguinGit Engine is offline and local Git fallback is disabled.');
@@ -306,7 +311,7 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
               <span class="subject">${this.escapeHtml(c.subject)}</span>
             </div>
             <div class="commit-meta">
-              <span class="author">${this.escapeHtml(c.authorName)}</span> • <span class="date" title="${isoDate}">${relativeDate}</span>
+              <span class="author filter-chip" data-filter="${this.escapeHtml(c.authorName)}" title="Filter by ${this.escapeHtml(c.authorName)}">${this.escapeHtml(c.authorName)}</span> • <span class="date" title="${isoDate}">${relativeDate}</span>
             </div>
           </div>
           <div class="commit-actions">
@@ -418,6 +423,9 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
   <div class="graph-list" role="list">
     ${rows}
   </div>
+  ${commits.length >= this.limit && this.limit < 500
+    ? `<div class="load-more-bar"><button id="load-more-btn" class="load-more-btn" onclick="onLoadMoreClick()">Load More Commits (+${this.pageSize})</button></div>`
+    : ''}
 
   <div id="context-menu">
     <div class="menu-item" onclick="onMenuAction('copyHash')">📋 Copy Commit Hash</div>
@@ -435,6 +443,15 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
         btn.innerHTML = '<span class="spinner"></span> Refreshing...';
       }
       vscode.postMessage({ command: 'refresh' });
+    }
+
+    function onLoadMoreClick() {
+      const btn = document.getElementById('load-more-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Loading...';
+      }
+      vscode.postMessage({ command: 'loadMore' });
     }
 
     function copyHash(e, hash) {
@@ -470,23 +487,51 @@ export class CommitGraphWebviewProvider implements vscode.WebviewViewProvider {
     const filterCount = document.getElementById('filter-count');
     const allRows = Array.from(document.querySelectorAll('.commit-row'));
 
+    function applyFilter(raw) {
+      const query = (raw || '').trim().toLowerCase();
+      let visible = 0;
+      for (const row of allRows) {
+        const haystack = row.getAttribute('data-search') || '';
+        const match = !query || haystack.includes(query);
+        row.classList.toggle('hidden', !match);
+        if (match) visible++;
+      }
+      if (filterCount) {
+        filterCount.textContent = query
+          ? visible + ' / ' + allRows.length
+          : allRows.length + ' commits';
+      }
+    }
+
     if (filterInput) {
-      filterInput.addEventListener('input', () => {
-        const query = filterInput.value.trim().toLowerCase();
-        let visible = 0;
-        for (const row of allRows) {
-          const haystack = row.getAttribute('data-search') || '';
-          const match = !query || haystack.includes(query);
-          row.classList.toggle('hidden', !match);
-          if (match) visible++;
-        }
-        if (filterCount) {
-          filterCount.textContent = query
-            ? visible + ' / ' + allRows.length
-            : allRows.length + ' commits';
+      filterInput.addEventListener('input', () => applyFilter(filterInput.value));
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (!filterInput) return;
+      const isFind = (e.key === 'f' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && document.activeElement !== filterInput);
+      if (isFind) {
+        e.preventDefault();
+        filterInput.focus();
+        filterInput.select();
+      } else if (e.key === 'Escape' && document.activeElement === filterInput) {
+        filterInput.value = '';
+        applyFilter('');
+        filterInput.blur();
+      }
+    });
+
+    document.querySelectorAll('.filter-chip').forEach(chip => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const term = chip.getAttribute('data-filter') || '';
+        if (filterInput) {
+          filterInput.value = term;
+          applyFilter(term);
+          filterInput.focus();
         }
       });
-    }
+    });
 
     allRows.forEach(row => {
       row.addEventListener('keydown', (e) => {

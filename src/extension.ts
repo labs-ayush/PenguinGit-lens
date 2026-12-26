@@ -9,10 +9,12 @@ import { CommitHoverProvider } from './hoverProvider';
 import { CommitGraphWebviewProvider } from './graphWebviewProvider';
 import { FileHistoryProvider } from './fileHistoryProvider';
 import { GitCodeLensProvider } from './codeLensProvider';
+import { BlameService } from './blameService';
 import { resolveSocketPath } from './socketPath';
 
 let engineClient: EngineClient | null = null;
 let statusBarManager: StatusBarManager | null = null;
+let blameService: BlameService | null = null;
 let blameDecorator: BlameDecorator | null = null;
 let fileHistoryProvider: FileHistoryProvider | null = null;
 let codeLensProvider: GitCodeLensProvider | null = null;
@@ -36,11 +38,12 @@ export async function activate(context: vscode.ExtensionContext) {
 
   console.log(`[PenguinGit] Engine socket path: ${socketPath}`);
   engineClient = new EngineClient({ socketPath, tcpPort, useTcp });
+  blameService = new BlameService(engineClient);
   statusBarManager = new StatusBarManager(engineClient);
-  blameDecorator = new BlameDecorator(engineClient);
+  blameDecorator = new BlameDecorator(engineClient, blameService);
   fileHistoryProvider = new FileHistoryProvider(engineClient);
 
-  context.subscriptions.push(statusBarManager, blameDecorator, fileHistoryProvider);
+  context.subscriptions.push(blameService, statusBarManager, blameDecorator, fileHistoryProvider);
 
   // Reconnect EngineClient on configuration change
   context.subscriptions.push(
@@ -69,11 +72,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Register Hover Provider
   context.subscriptions.push(
-    vscode.languages.registerHoverProvider('*', new CommitHoverProvider(engineClient))
+    vscode.languages.registerHoverProvider('*', new CommitHoverProvider(engineClient, blameService))
   );
 
   // Register Git CodeLens Provider
-  codeLensProvider = new GitCodeLensProvider(engineClient);
+  codeLensProvider = new GitCodeLensProvider(engineClient, blameService);
   context.subscriptions.push(
     codeLensProvider,
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, codeLensProvider)
@@ -284,6 +287,10 @@ export function deactivate() {
   if (codeLensProvider) {
     codeLensProvider.dispose();
     codeLensProvider = null;
+  }
+  if (blameService) {
+    blameService.dispose();
+    blameService = null;
   }
   if (fileHistoryProvider) {
     fileHistoryProvider = null;

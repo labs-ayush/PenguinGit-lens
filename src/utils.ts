@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
 /**
  * Interface representing line blame metadata returned by PenguinGit engine daemon.
  */
@@ -13,6 +16,24 @@ export interface BlameLine {
   branches?: string[];
   refs?: string[];
   ref?: string;
+}
+
+/**
+ * Walks upward from a file path to locate the nearest enclosing Git repository root.
+ */
+export function findGitRepoPath(filePath: string): string | null {
+  let currentDir = path.dirname(filePath);
+  while (currentDir) {
+    if (fs.existsSync(path.join(currentDir, '.git'))) {
+      return currentDir;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      break;
+    }
+    currentDir = parentDir;
+  }
+  return null;
 }
 
 /**

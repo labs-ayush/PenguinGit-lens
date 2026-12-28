@@ -123,7 +123,7 @@ export class EngineClient extends EventEmitter {
               capabilities: {},
               clientInfo: {
                 name: 'penguingit-lens',
-                version: '0.1.0',
+                version: '0.2.0',
               },
             },
           };

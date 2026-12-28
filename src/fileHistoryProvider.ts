@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import { EngineClient } from './engineClient';
+import { getLocalFileHistory } from './localGitFallback';
+import { findGitRepoPath, formatRelativeTime } from './utils';
 
 export interface FileHistoryCommit {
   hash: string;
@@ -107,11 +109,20 @@ export class FileHistoryProvider implements vscode.TreeDataProvider<FileHistoryI
     const relativePath = path.relative(repoPath, this.currentFilePath);
 
     try {
-      const commits: FileHistoryCommit[] = await this.engineClient.callTool('git_file_history', {
-        repo_path: repoPath,
-        file_path: relativePath,
-        limit: this.limit,
-      });
+      const config = vscode.workspace.getConfiguration('penguingit');
+      let commits: FileHistoryCommit[] = [];
+      if (this.engineClient.checkConnection()) {
+        const result: FileHistoryCommit[] = await this.engineClient.callTool('git_file_history', {
+          repo_path: repoPath,
+          file_path: relativePath,
+          limit: this.limit,
+        });
+        if (Array.isArray(result)) {
+          commits = result;
+        }
+      } else if (config.get<boolean>('enableLocalGitFallback', true)) {
+        commits = await getLocalFileHistory(repoPath, relativePath, this.limit);
+      }
 
       if (!Array.isArray(commits) || commits.length === 0) {
         return [
@@ -316,7 +327,7 @@ export class FileHistoryItem extends vscode.TreeItem {
     timestamp: number,
     fullHash: string
   ): vscode.MarkdownString {
-    const relativeTime = this.formatRelativeTime(timestamp);
+    const relativeTime = formatRelativeTime(timestamp);
     const exactDate = timestamp ? new Date(timestamp * 1000).toLocaleString() : 'Unknown';
 
     const md = new vscode.MarkdownString();
@@ -326,20 +337,6 @@ export class FileHistoryItem extends vscode.TreeItem {
     md.appendMarkdown(`**Author**: ${author}\n\n`);
     md.appendMarkdown(`**Date**: ${relativeTime} (${exactDate})`);
     return md;
-  }
-
-  private formatRelativeTime(timestampSec: number): string {
-    if (!timestampSec) return 'unknown';
-    const nowSec = Math.floor(Date.now() / 1000);
-    const diffSec = nowSec - timestampSec;
-
-    if (diffSec < 0) return 'just now';
-    if (diffSec < 60) return 'just now';
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-    if (diffSec < 2592000) return `${Math.floor(diffSec / 86400)}d ago`;
-    if (diffSec < 31536000) return `${Math.floor(diffSec / 2592000)}mo ago`;
-    return `${Math.floor(diffSec / 31536000)}y ago`;
   }
 }
 
